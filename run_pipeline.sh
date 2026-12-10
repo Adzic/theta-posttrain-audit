@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+PYTHON_BIN="${PYTHON_BIN:-$(command -v python3 || command -v python)}"
+export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
+
 ARTIFACT_DIR="${ARTIFACT_DIR:-}"
 STOP_AFTER_PHASE1=0
 FROM_PHASE=0
@@ -40,14 +43,14 @@ echo "=== theta-posttrain-audit | ARTIFACT_DIR=${RESOLVED_AD} | FROM_PHASE=${FRO
 
 if [[ "$FROM_PHASE" -le 0 ]]; then
   echo "--- Pre-Flight Math & Gauge Invariance Unit Tests ---"
-  pytest -v tests/test_math_invariants.py
+  "$PYTHON_BIN" -m pytest -v tests/test_math_invariants.py
   echo "--- Phase 0: Environment, Determinism & LAPE Pre-Warm ---"
-  python -m src.env_check "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.env_check "${AD_ARGS[@]}"
 fi
 
 if [[ "$FROM_PHASE" -le 1 ]]; then
   echo "--- Phase 1: 30-Minute Pilot Gate (HARD STOP GATE) ---"
-  python -m src.pilot_gate --mode orchestrate "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.pilot_gate --mode orchestrate "${AD_ARGS[@]}"
 fi
 
 if [[ "$STOP_AFTER_PHASE1" -eq 1 ]]; then
@@ -63,29 +66,29 @@ fi
 
 if [[ "$FROM_PHASE" -le 2 ]]; then
   echo "--- Phase 2: Full Cohort Reference Logprobs & DPO Training ---"
-  python -m src.precompute_ref --cohort qwen "${AD_ARGS[@]}"
-  python -m src.train_dpo --cohort qwen --all "${AD_ARGS[@]}"
-  python -m src.precompute_ref --cohort llama "${AD_ARGS[@]}"
-  python -m src.train_dpo --cohort llama --all "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.precompute_ref --cohort qwen "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.train_dpo --cohort qwen --all "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.precompute_ref --cohort llama "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.train_dpo --cohort llama --all "${AD_ARGS[@]}"
 fi
 
 if [[ "$FROM_PHASE" -le 3 ]]; then
   echo "--- Phase 3A: Isolated Generation & Functional KL Subprocesses ---"
-  python -m src.eval_behavior_gen --cohort qwen "${AD_ARGS[@]}"
-  python -m src.eval_behavior_gen --cohort llama "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.eval_behavior_gen --cohort qwen "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.eval_behavior_gen --cohort llama "${AD_ARGS[@]}"
   echo "--- Phase 3B: Isolated Skywork-8B Reward Scoring Subprocess ---"
-  python -m src.eval_reward_rm "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.eval_reward_rm "${AD_ARGS[@]}"
 fi
 
 if [[ "$FROM_PHASE" -le 4 ]]; then
   echo "--- Phase 4: CPU Baselines + Isolated theta-3B Extraction ---"
-  python -c "from pathlib import Path; from src.baselines import compute_and_save_cohort_baselines; compute_and_save_cohort_baselines('qwen', Path('${RESOLVED_AD}')); compute_and_save_cohort_baselines('llama', Path('${RESOLVED_AD}'))"
-  python -m src.extract_theta --cohort all "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -c "from pathlib import Path; from src.baselines import compute_and_save_cohort_baselines; compute_and_save_cohort_baselines('qwen', Path('${RESOLVED_AD}')); compute_and_save_cohort_baselines('llama', Path('${RESOLVED_AD}'))"
+  "$PYTHON_BIN" -m src.extract_theta --cohort all "${AD_ARGS[@]}"
 fi
 
 if [[ "$FROM_PHASE" -le 5 ]]; then
   echo "--- Phase 5: Statistical Evaluation Suite & Report Generation ---"
-  python -m src.analyze_and_report "${AD_ARGS[@]}"
+  "$PYTHON_BIN" -m src.analyze_and_report "${AD_ARGS[@]}"
 fi
 
 echo "=== Pipeline complete. Report: ${RESOLVED_AD}/RESULTS_REPORT.md ==="

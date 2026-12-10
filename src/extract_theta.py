@@ -88,25 +88,33 @@ def configure_theta_precision(pipeline: Any, mode: str, device: str) -> None:
     if mode == "fp32":
         if torch.cuda.is_available():
             torch.backends.cuda.matmul.allow_tf32 = False
-        pipeline.model = pipeline.model.float().to(device)
+        target_dtype = torch.float32
     elif mode == "tf32":
         if torch.cuda.is_available():
             torch.backends.cuda.matmul.allow_tf32 = True
-        pipeline.model = pipeline.model.float().to(device)
+        target_dtype = torch.float32
     elif mode == "bf16":
         if torch.cuda.is_available() and not torch.cuda.is_bf16_supported():
             raise RuntimeError("bf16 requested for Theta, but GPU lacks native bf16.")
-        pipeline.model = pipeline.model.to(device=device, dtype=torch.bfloat16)
+        target_dtype = torch.bfloat16
     else:
         raise ValueError(f"Unknown Theta precision mode: {mode!r}")
 
     # Offload unused decoder during encode-only inference to halve CUDA VRAM (e.g. ~6 GB vs ~12 GB in fp32)
-    if device == "cuda" and hasattr(pipeline.model, "autoencoder"):
+    if (
+        device == "cuda"
+        and hasattr(pipeline.model, "autoencoder")
+        and getattr(pipeline.model.autoencoder, "decoder", None) is not None
+    ):
         ae = pipeline.model.autoencoder
-        if hasattr(ae, "decoder") and ae.decoder is not None:
-            ae.decoder.to("cpu")
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+        ae.decoder.to(device="cpu", dtype=target_dtype)
+        for name, child in ae.named_children():
+            if name != "decoder":
+                child.to(device=device, dtype=target_dtype)
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    else:
+        pipeline.model = pipeline.model.to(device=device, dtype=target_dtype)
 
 
 def lape_subset(

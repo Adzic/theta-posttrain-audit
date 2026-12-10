@@ -112,6 +112,7 @@ def train_cohort_adapters(
     base_model = AutoModelForCausalLM.from_pretrained(base_model_id, torch_dtype=dtype, token=token).to(device)
     if profile.get("gradient_checkpointing", False):
         base_model.gradient_checkpointing_enable()
+        base_model.enable_input_require_grads()
         base_model.config.use_cache = False
 
     for ad in pending:
@@ -138,8 +139,6 @@ def train_cohort_adapters(
             task_type="CAUSAL_LM",
         )
         peft_model = get_peft_model(base_model, lora_cfg)
-        if profile.get("gradient_checkpointing", False):
-            peft_model.enable_input_require_grads()
 
         trainable = [p for p in peft_model.parameters() if p.requires_grad]
         opt = torch.optim.AdamW(trainable, lr=float(ad["lr"]), weight_decay=float(opt_cfg["weight_decay"]))
@@ -221,6 +220,9 @@ def train_cohort_adapters(
 
         # Cleanly detach PEFT wrapper without touching base_model weights
         base_model = peft_model.unload()
+        for attr in ("peft_config", "_hf_peft_config_loaded"):
+            if hasattr(base_model, attr):
+                delattr(base_model, attr)
         del peft_model, opt, sched
         gc.collect()
         if torch.cuda.is_available():

@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import torch
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
+from transformers import AutoModelForSequenceClassification, AutoTokenizer, BitsAndBytesConfig
 
 from .common import (
     get_artifact_dir,
@@ -67,7 +67,7 @@ def score_rewards(artifact_dir: Path) -> None:
         free_gb = free_bytes / (1024 ** 3)
         if free_gb < fallback_gb:
             print(f"[eval_reward_rm] Free VRAM {free_gb:.1f} GB < {fallback_gb:.1f} GB; loading Skywork-8B in int8.")
-            load_kwargs["load_in_8bit"] = True
+            load_kwargs["quantization_config"] = BitsAndBytesConfig(load_in_8bit=True)
             load_kwargs["device_map"] = "auto"
         else:
             load_kwargs["torch_dtype"] = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16

@@ -8,6 +8,7 @@ huggingface_hub>=0.24
 scikit-learn>=1.5
 scipy>=1.13
 pyarrow>=16.0
+pandas>=2.0
 pyyaml>=6.0
 matplotlib>=3.9
 bitsandbytes>=0.43

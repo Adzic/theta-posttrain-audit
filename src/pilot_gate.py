@@ -152,7 +152,11 @@ def run_theta_snr_and_window_check(artifact_dir: Path) -> None:
     # Load full 1.5B base state dict once in fp32
     token = get_hf_token()
     full_model = AutoModelForCausalLM.from_pretrained(base_model_id, torch_dtype=torch.float32, token=token)
-    w0_full_fp32 = {k: v.detach().float().cpu().clone() for k, v in full_model.state_dict().items()}
+    w0_full_fp32 = {
+        k: v.detach().float().cpu().clone()
+        for k, v in full_model.state_dict().items()
+        if v.is_floating_point() and v.numel()
+    }
     del full_model
     gc.collect()
     w0_attn_fp32 = select_attention_weight_keys(w0_full_fp32)
