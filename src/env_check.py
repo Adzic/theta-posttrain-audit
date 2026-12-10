@@ -16,6 +16,7 @@ from transformers import AutoConfig, AutoModel, AutoModelForCausalLM, AutoTokeni
 from .common import (
     CONFIG_DIR,
     get_artifact_dir,
+    get_hf_token,
     is_stage_complete,
     load_cohort_config,
     load_yaml,
@@ -81,7 +82,7 @@ def check_theta_determinism() -> dict[str, Any]:
 
 
 def resolve_hf_models() -> dict[str, Any]:
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
     api = HfApi(token=token)
     qwen_cfg = load_cohort_config("qwen")
     llama_cfg = load_cohort_config("llama")
@@ -126,7 +127,7 @@ def _enumerate_required_lape_strings(
     """Use meta-device model construction (0 bytes) to collect every exact tensor string+shape."""
     from theta.lape import layer_string
 
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
     needed: dict[str, tuple[int, ...]] = {}
 
     for idx, model_id in enumerate([qwen_id, llama_id]):

@@ -23,6 +23,7 @@ from .baselines import (
 from .common import (
     StateDictModule,
     get_artifact_dir,
+    get_hf_token,
     is_stage_complete,
     load_active_profile,
     load_cohort_config,
@@ -99,6 +100,14 @@ def configure_theta_precision(pipeline: Any, mode: str, device: str) -> None:
     else:
         raise ValueError(f"Unknown Theta precision mode: {mode!r}")
 
+    # Offload unused decoder during encode-only inference to halve CUDA VRAM (e.g. ~6 GB vs ~12 GB in fp32)
+    if device == "cuda" and hasattr(pipeline.model, "autoencoder"):
+        ae = pipeline.model.autoencoder
+        if hasattr(ae, "decoder") and ae.decoder is not None:
+            ae.decoder.to("cpu")
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
 
 def lape_subset(
     state_dict: dict[str, torch.Tensor],
@@ -133,7 +142,7 @@ def encode_state_dict_pooled(
 
 
 def load_base_attn_fp32(model_id: str) -> dict[str, torch.Tensor]:
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
     model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=torch.float32, token=token)
     sd = {k: v.detach().float().cpu().clone() for k, v in select_attention_weight_keys(model.state_dict()).items()}
     del model

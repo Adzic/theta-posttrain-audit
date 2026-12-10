@@ -21,6 +21,7 @@ from .common import (
     format_density_score,
     fourgram_repetition_rate,
     get_artifact_dir,
+    get_hf_token,
     is_stage_complete,
     load_active_profile,
     load_cohort_config,
@@ -50,6 +51,9 @@ def _greedy_generate_texts(
                 **enc,
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
+                temperature=None,
+                top_p=None,
+                top_k=None,
                 pad_token_id=tokenizer.pad_token_id,
                 eos_token_id=eos_id,
             )
@@ -186,7 +190,7 @@ def eval_cohort_behavior(cohort: str, artifact_dir: Path) -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     bf16_ok = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     dtype = torch.bfloat16 if bf16_ok else torch.float32
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id, token=token)
     if tokenizer.pad_token_id is None:

@@ -19,6 +19,7 @@ from .common import (
     collate_token_pairs,
     dpo_loss,
     get_artifact_dir,
+    get_hf_token,
     is_stage_complete,
     load_active_profile,
     load_cohort_config,
@@ -92,7 +93,7 @@ def train_cohort_adapters(
     device = "cuda" if torch.cuda.is_available() else "cpu"
     bf16_ok = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     dtype = torch.bfloat16 if bf16_ok else torch.float32
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id, token=token)
     if tokenizer.pad_token_id is None:

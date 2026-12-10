@@ -14,6 +14,7 @@ from transformers import AutoTokenizer
 from .common import (
     format_density_score,
     get_artifact_dir,
+    get_hf_token,
     is_stage_complete,
     record_manifest,
     resolve_base_model_id,
@@ -47,7 +48,7 @@ def build_datasets(artifact_dir: Path, seed: int = 42) -> dict[str, Any]:
         print("[data_builder] Already complete; skipping.")
         return json.loads((data_dir / "data_summary.json").read_text(encoding="utf-8"))
 
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
     qwen_id = resolve_base_model_id("qwen", artifact_dir)
     llama_id = resolve_base_model_id("llama", artifact_dir)
     tok_qwen = AutoTokenizer.from_pretrained(qwen_id, token=token)

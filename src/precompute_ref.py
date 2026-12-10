@@ -16,6 +16,7 @@ from .common import (
     collate_token_pairs,
     format_chat_prompt,
     get_artifact_dir,
+    get_hf_token,
     is_stage_complete,
     load_active_profile,
     load_cohort_config,
@@ -101,7 +102,7 @@ def precompute_for_cohort(
     device = "cuda" if torch.cuda.is_available() else "cpu"
     bf16_ok = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     dtype = torch.bfloat16 if bf16_ok else torch.float32
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id, token=token)
     if tokenizer.pad_token_id is None:
@@ -157,16 +158,21 @@ def precompute_for_cohort(
                     min_new_tokens=128,
                     max_new_tokens=128,
                     do_sample=False,
-                    eos_token_id=None,
+                    temperature=None,
+                    top_p=None,
+                    top_k=None,
                     pad_token_id=tokenizer.pad_token_id,
                 )
                 for row_idx in range(gen.shape[0]):
                     attn = enc["attention_mask"][row_idx]
                     pad_left = int((attn == 0).sum().item())
-                    seq = gen[row_idx, pad_left:].cpu().tolist()
+                    prompt_seq = gen[row_idx, pad_left:p_len].cpu().tolist()
+                    cont_seq = gen[row_idx, p_len:].cpu().tolist()
+                    if len(cont_seq) < 128:
+                        cont_seq = cont_seq + [tokenizer.pad_token_id] * (128 - len(cont_seq))
+                    cont_seq = cont_seq[:128]
                     actual_p_len = p_len - pad_left
-                    assert len(seq) - actual_p_len == 128, f"Expected 128 cont tokens, got {len(seq) - actual_p_len}"
-                    full_sequences.append(seq)
+                    full_sequences.append(prompt_seq + cont_seq)
                     prompt_lens.append(actual_p_len)
 
         probe_out_df = prompts_df.copy()

@@ -21,6 +21,7 @@ from .common import (
     format_chat_prompt,
     format_density_score,
     get_artifact_dir,
+    get_hf_token,
     load_active_profile,
     load_cohort_config,
     record_manifest,
@@ -64,7 +65,7 @@ def run_quick_behavior(artifact_dir: Path) -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     bf16_ok = torch.cuda.is_available() and torch.cuda.is_bf16_supported()
     dtype = torch.bfloat16 if bf16_ok else torch.float32
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id, token=token)
     if tokenizer.pad_token_id is None:
@@ -88,6 +89,9 @@ def run_quick_behavior(artifact_dir: Path) -> None:
                     **enc,
                     max_new_tokens=384,
                     do_sample=False,
+                    temperature=None,
+                    top_p=None,
+                    top_k=None,
                     pad_token_id=tokenizer.pad_token_id,
                     eos_token_id=tokenizer.eos_token_id,
                 )
@@ -146,7 +150,7 @@ def run_theta_snr_and_window_check(artifact_dir: Path) -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
     # Load full 1.5B base state dict once in fp32
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
     full_model = AutoModelForCausalLM.from_pretrained(base_model_id, torch_dtype=torch.float32, token=token)
     w0_full_fp32 = {k: v.detach().float().cpu().clone() for k, v in full_model.state_dict().items()}
     del full_model
@@ -215,6 +219,8 @@ def run_theta_snr_and_window_check(artifact_dir: Path) -> None:
         k: (v.float() + dw_01[k].float()).contiguous() if k in dw_01 else v
         for k, v in w0_full_fp32.items()
     }
+    del w0_full_fp32
+    gc.collect()
     z_full_01 = encode_state_dict_pooled(pipeline, merged_full_01, lape_cache, batch_size=window_bs, weights_only_proj=True)
     full_secs = time.time() - t_full0
 

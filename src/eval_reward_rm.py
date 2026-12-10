@@ -15,6 +15,7 @@ from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from .common import (
     get_artifact_dir,
+    get_hf_token,
     is_stage_complete,
     load_active_profile,
     load_cohort_config,
@@ -58,7 +59,7 @@ def score_rewards(artifact_dir: Path) -> None:
     if not items:
         return
 
-    token = os.environ.get("HF_TOKEN")
+    token = get_hf_token()
     use_cuda = torch.cuda.is_available()
     load_kwargs: dict[str, Any] = {"num_labels": 1, "token": token}
     if use_cuda:
@@ -75,7 +76,10 @@ def score_rewards(artifact_dir: Path) -> None:
         load_kwargs["torch_dtype"] = torch.float32
 
     tokenizer = AutoTokenizer.from_pretrained(rm_id, token=token)
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
     rm_model = AutoModelForSequenceClassification.from_pretrained(rm_id, **load_kwargs).eval()
+    rm_model.config.pad_token_id = tokenizer.pad_token_id
     dev = next(rm_model.parameters()).device
 
     base_means: dict[str, float] = {}

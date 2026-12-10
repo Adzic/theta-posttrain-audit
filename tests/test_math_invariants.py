@@ -32,9 +32,10 @@ from src.common import (
     fourgram_repetition_rate,
     load_cohort_config,
     sequence_logprobs_fp32,
+    tokenize_chat_pair,
 )
 from src.env_check import check_theta_determinism, select_hardware_profile
-from src.extract_theta import encode_state_dict_pooled
+from src.extract_theta import configure_theta_precision, encode_state_dict_pooled
 
 
 def test_cohort_configs_and_matched_beta_grid() -> None:
@@ -331,3 +332,48 @@ def test_end_to_end_analyze_and_report_synthetic(tmp_path: Path) -> None:
         "fig4_bf16_mantissa_snr.png",
     ):
         assert (tmp_path / "figures" / fig).is_file()
+
+
+def test_tokenize_chat_pair_handles_transformers_v5_mapping() -> None:
+    class _FakeV5Tokenizer:
+        chat_template = "dummy"
+        eos_token_id = 2
+
+        def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=False):
+            if len(messages) == 1:
+                return {"input_ids": [[10, 11, 12]], "attention_mask": [[1, 1, 1]]}
+            return {"input_ids": [[10, 11, 12, 20, 21, 2]], "attention_mask": [[1, 1, 1, 1, 1, 1]]}
+
+    ids, labs = tokenize_chat_pair(_FakeV5Tokenizer(), "hi", "ok", max_length=64)
+    assert ids == [10, 11, 12, 20, 21, 2]
+    assert labs == [-100, -100, -100, 20, 21, 2]
+
+
+def test_configure_theta_precision_with_decoder_cpu_offload() -> None:
+    from theta import ThetaConfig, ThetaModel, WeightSpacePipeline
+
+    pipe = WeightSpacePipeline(
+        model=ThetaModel(ThetaConfig(d_model=128, num_layers=2)).eval(),
+        tokenizer_config={
+            "tokenizer_class": "mixed",
+            "tokensize": 256,
+            "device": "cpu",
+            "mode": "full_model",
+            "padding": "zero",
+            "concat_weight_bias": False,
+            "weight_bias_names_only": False,
+            "dtype": "float32",
+            "positions": "row-col",
+        },
+        window_config={"window_size": 8, "pad_windows": True},
+        signal_dims={"description": 512, "lape": 512},
+        use_amp=False,
+    )
+    sd = {f"model.layers.0.self_attn.{m}_proj.weight": torch.randn(8, 16) for m in ("q", "k", "v", "o")}
+    lape = {f"name: {k}, shape: {tuple(v.shape)}": torch.randn(512) for k, v in sd.items()}
+
+    configure_theta_precision(pipe, "fp32", "cpu")
+    p_full = encode_state_dict_pooled(pipe, sd, lape, batch_size=2)
+    pipe.model.autoencoder.decoder.to("cpu")
+    p_offload = encode_state_dict_pooled(pipe, sd, lape, batch_size=2)
+    assert np.max(np.abs(p_full["global_128d"] - p_offload["global_128d"])) == 0.0

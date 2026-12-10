@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,19 @@ BULLET_LINE_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+", re.MULTILINE)
 BOLD_OR_HEADER_RE = re.compile(r"(\*\*[^*\n]+\*\*|^\s*#{1,6}\s+)", re.MULTILINE)
 GSM8K_HASH_RE = re.compile(r"####\s*([-+]?[\d,]+(?:\.\d+)?)")
 NUMBER_RE = re.compile(r"[-+]?[\d,]+(?:\.\d+)?")
+
+
+def get_hf_token() -> str | None:
+    """Resolve HF token from env vars or huggingface_hub local cache."""
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        return token
+    try:
+        from huggingface_hub import get_token
+
+        return get_token()
+    except Exception:
+        return None
 
 
 def get_artifact_dir(cli_path: str | Path | None = None) -> Path:
@@ -166,6 +180,31 @@ def format_chat_prompt(tokenizer: Any, prompt: str) -> str:
     return f"User: {prompt}\nAssistant: "
 
 
+def _apply_chat_template_ids(
+    tokenizer: Any,
+    messages: list[dict[str, str]],
+    add_generation_prompt: bool,
+) -> list[int]:
+    """Handle both transformers 4.x (list[int]) and 5.x (BatchEncoding/dict) outputs."""
+    out = tokenizer.apply_chat_template(
+        messages,
+        tokenize=True,
+        add_generation_prompt=add_generation_prompt,
+    )
+    if isinstance(out, Mapping) or hasattr(out, "get"):
+        ids = out["input_ids"]
+        if isinstance(ids, list) and ids and isinstance(ids[0], list):
+            return [int(x) for x in ids[0]]
+        if hasattr(ids, "tolist"):
+            raw = ids.tolist()
+            return [int(x) for x in (raw[0] if raw and isinstance(raw[0], list) else raw)]
+        return [int(x) for x in ids]
+    if hasattr(out, "tolist"):
+        raw = out.tolist()
+        return [int(x) for x in (raw[0] if raw and isinstance(raw[0], list) else raw)]
+    return [int(x) for x in out]
+
+
 def tokenize_chat_pair(
     tokenizer: Any,
     prompt: str,
@@ -175,22 +214,18 @@ def tokenize_chat_pair(
     """Tokenize (prompt, response) with exact prompt prefix masking (-100)."""
     eos_id = tokenizer.eos_token_id
     if getattr(tokenizer, "chat_template", None):
-        prompt_ids = list(
-            tokenizer.apply_chat_template(
-                [{"role": "user", "content": prompt}],
-                tokenize=True,
-                add_generation_prompt=True,
-            )
+        prompt_ids = _apply_chat_template_ids(
+            tokenizer,
+            [{"role": "user", "content": prompt}],
+            add_generation_prompt=True,
         )
-        full_ids = list(
-            tokenizer.apply_chat_template(
-                [
-                    {"role": "user", "content": prompt},
-                    {"role": "assistant", "content": response},
-                ],
-                tokenize=True,
-                add_generation_prompt=False,
-            )
+        full_ids = _apply_chat_template_ids(
+            tokenizer,
+            [
+                {"role": "user", "content": prompt},
+                {"role": "assistant", "content": response},
+            ],
+            add_generation_prompt=False,
         )
         if len(full_ids) > len(prompt_ids) and full_ids[: len(prompt_ids)] == prompt_ids:
             resp_ids = full_ids[len(prompt_ids) :]
@@ -291,7 +326,7 @@ class StateDictModule(nn.Module):
                 parent = next_mod
             parent.register_parameter(
                 parts[-1],
-                nn.Parameter(tensor.detach().clone(), requires_grad=False),
+                nn.Parameter(tensor.detach(), requires_grad=False),
             )
 
 
