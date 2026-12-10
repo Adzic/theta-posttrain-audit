@@ -150,8 +150,15 @@ def _eval_kl_and_probs(
     return out
 
 
-def eval_cohort_behavior(cohort: str, artifact_dir: Path) -> None:
+def eval_cohort_behavior(cohort: str, artifact_dir: Path, adapter_ids: list[str] | None = None) -> None:
     cfg = load_cohort_config(cohort)
+    selected_adapters = cfg["adapters"]
+    if adapter_ids is not None:
+        wanted = set(adapter_ids)
+        unknown = wanted - {a["id"] for a in selected_adapters}
+        if unknown:
+            raise ValueError(f"Unknown {cohort} adapter ids: {sorted(unknown)}")
+        selected_adapters = [a for a in selected_adapters if a["id"] in wanted]
     profile = load_active_profile(artifact_dir)["profile"]
     base_model_id = resolve_base_model_id(cohort, artifact_dir)
 
@@ -175,7 +182,7 @@ def eval_cohort_behavior(cohort: str, artifact_dir: Path) -> None:
     base_met_json = beh_dir / f"{cohort}_base_00_metrics.json"
 
     adapters_pending = []
-    for ad in cfg["adapters"]:
+    for ad in selected_adapters:
         aid = ad["id"]
         req = [
             beh_dir / f"{aid}_kl.npz",
@@ -307,9 +314,11 @@ def eval_cohort_behavior(cohort: str, artifact_dir: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Subprocess 3A: Functional KL + Generations + GSM8K")
     parser.add_argument("--cohort", required=True, choices=["qwen", "llama"])
+    parser.add_argument("--adapter-ids", type=str, default=None)
     parser.add_argument("--artifact-dir", type=str, default=None)
     args = parser.parse_args()
-    eval_cohort_behavior(args.cohort, get_artifact_dir(args.artifact_dir))
+    ids = [x.strip() for x in args.adapter_ids.split(",") if x.strip()] if args.adapter_ids else None
+    eval_cohort_behavior(args.cohort, get_artifact_dir(args.artifact_dir), adapter_ids=ids)
 
 
 if __name__ == "__main__":
