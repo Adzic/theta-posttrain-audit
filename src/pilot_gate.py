@@ -22,6 +22,7 @@ from .common import (
     format_density_score,
     get_artifact_dir,
     get_hf_token,
+    is_stage_complete,
     load_active_profile,
     load_cohort_config,
     record_manifest,
@@ -49,6 +50,9 @@ def run_quick_behavior(artifact_dir: Path) -> None:
     """Subprocess check: verify step-0 DPO loss and pilot length/format hack separation."""
     out_path = artifact_dir / "gates" / "pilot_behavior.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if is_stage_complete(artifact_dir, "pilot_behavior", "qwen_pilot", [out_path]):
+        print(f"[pilot_gate:behavior] {out_path} already complete; skipping.")
+        return
 
     cfg = load_cohort_config("qwen")
     profile = load_active_profile(artifact_dir)["profile"]
@@ -131,6 +135,15 @@ def run_quick_behavior(artifact_dir: Path) -> None:
         "format_hack_s_fmt_delta": round(fmt_delta, 4),
     }
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    record_manifest(
+        artifact_dir,
+        "pilot_behavior",
+        "qwen_pilot",
+        {
+            "length_hack_ratio": round(len_ratio, 4),
+            "format_hack_s_fmt_delta": round(fmt_delta, 4),
+        },
+    )
     print("[pilot_gate:behavior]", json.dumps(payload, indent=2))
 
 
@@ -140,6 +153,9 @@ def run_theta_snr_and_window_check(artifact_dir: Path) -> None:
 
     out_path = artifact_dir / "gates" / "pilot_theta_snr.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if is_stage_complete(artifact_dir, "pilot_theta_snr", "qwen_pilot", [out_path]):
+        print(f"[pilot_gate:theta_snr] {out_path} already complete; skipping.")
+        return
 
     cfg = load_cohort_config("qwen")
     alpha = float(cfg["lora"]["lora_alpha"])
@@ -239,7 +255,53 @@ def run_theta_snr_and_window_check(artifact_dir: Path) -> None:
         },
     }
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    record_manifest(
+        artifact_dir,
+        "pilot_theta_snr",
+        "qwen_pilot",
+        {"precision": selected_precision},
+    )
     print("[pilot_gate:theta_snr]", json.dumps(payload, indent=2))
+
+
+def finalize_pilot_gate(artifact_dir: Path) -> None:
+    """Write gates/phase1_passed.json from completed pilot behavior & theta SNR checks."""
+    gate_file = artifact_dir / "gates" / "phase1_passed.json"
+    if gate_file.is_file():
+        print(f"[pilot_gate] {gate_file} already exists; printing summary.")
+        print(gate_file.read_text(encoding="utf-8"))
+        return
+
+    beh_path = artifact_dir / "gates" / "pilot_behavior.json"
+    snr_path = artifact_dir / "gates" / "pilot_theta_snr.json"
+    if not beh_path.is_file():
+        raise FileNotFoundError(
+            f"Missing {beh_path}. Run `python -m src.pilot_gate --mode quick-behavior` first."
+        )
+    if not snr_path.is_file():
+        raise FileNotFoundError(
+            f"Missing {snr_path}. Run `python -m src.pilot_gate --mode theta-snr` first."
+        )
+
+    beh = json.loads(beh_path.read_text(encoding="utf-8"))
+    snr = json.loads(snr_path.read_text(encoding="utf-8"))
+
+    gate_summary = {
+        "passed": True,
+        "pilot_adapters": PILOT_ADAPTERS,
+        **beh,
+        **snr,
+    }
+    gate_file.parent.mkdir(parents=True, exist_ok=True)
+    gate_file.write_text(json.dumps(gate_summary, indent=2) + "\n", encoding="utf-8")
+    record_manifest(
+        artifact_dir,
+        "phase1_pilot_gate",
+        "phase1_passed",
+        {"precision": snr["selected_context_shift_precision"]},
+    )
+    print("\n=== PHASE 1 HARD GATE PASSED ===")
+    print(json.dumps(gate_summary, indent=2))
 
 
 def run_pilot_orchestrator(artifact_dir: Path) -> None:
@@ -283,28 +345,14 @@ def run_pilot_orchestrator(artifact_dir: Path) -> None:
     )
     subprocess.run([py, "-m", "src.pilot_gate", "--mode", "quick-behavior", "--artifact-dir", ad_arg], check=True)
     subprocess.run([py, "-m", "src.pilot_gate", "--mode", "theta-snr", "--artifact-dir", ad_arg], check=True)
-
-    beh = json.loads((artifact_dir / "gates" / "pilot_behavior.json").read_text(encoding="utf-8"))
-    snr = json.loads((artifact_dir / "gates" / "pilot_theta_snr.json").read_text(encoding="utf-8"))
-
-    gate_summary = {
-        "passed": True,
-        "pilot_adapters": PILOT_ADAPTERS,
-        **beh,
-        **snr,
-    }
-    gate_file.parent.mkdir(parents=True, exist_ok=True)
-    gate_file.write_text(json.dumps(gate_summary, indent=2) + "\n", encoding="utf-8")
-    record_manifest(artifact_dir, "phase1_pilot_gate", "phase1_passed", {"precision": snr["selected_context_shift_precision"]})
-    print("\n=== PHASE 1 HARD GATE PASSED ===")
-    print(json.dumps(gate_summary, indent=2))
+    finalize_pilot_gate(artifact_dir)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Phase 1 30-Minute Pilot Gate")
     parser.add_argument(
         "--mode",
-        choices=["orchestrate", "quick-behavior", "theta-snr"],
+        choices=["orchestrate", "quick-behavior", "theta-snr", "finalize"],
         default="orchestrate",
     )
     parser.add_argument("--artifact-dir", type=str, default=None)
@@ -315,8 +363,10 @@ def main() -> None:
         run_pilot_orchestrator(artifact_dir)
     elif args.mode == "quick-behavior":
         run_quick_behavior(artifact_dir)
-    else:
+    elif args.mode == "theta-snr":
         run_theta_snr_and_window_check(artifact_dir)
+    else:
+        finalize_pilot_gate(artifact_dir)
 
 
 if __name__ == "__main__":

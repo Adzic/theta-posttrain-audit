@@ -8,6 +8,7 @@ export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:T
 ARTIFACT_DIR="${ARTIFACT_DIR:-}"
 STOP_AFTER_PHASE1=0
 FROM_PHASE=0
+SKIP_TESTS=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -22,6 +23,10 @@ while [[ $# -gt 0 ]]; do
     --from-phase)
       FROM_PHASE="$2"
       shift 2
+      ;;
+    --skip-tests)
+      SKIP_TESTS=1
+      shift
       ;;
     *)
       echo "Unknown argument: $1" >&2
@@ -43,8 +48,10 @@ fi
 echo "=== theta-posttrain-audit | ARTIFACT_DIR=${RESOLVED_AD} | FROM_PHASE=${FROM_PHASE} ==="
 
 if [[ "$FROM_PHASE" -le 0 ]]; then
-  echo "--- Pre-Flight Math & Gauge Invariance Unit Tests ---"
-  "$PYTHON_BIN" -m pytest -v tests/test_math_invariants.py
+  if [[ "$SKIP_TESTS" -eq 0 ]]; then
+    echo "--- Pre-Flight Math & Gauge Invariance Unit Tests ---"
+    "$PYTHON_BIN" -m pytest -v tests/test_math_invariants.py
+  fi
   echo "--- Phase 0: Environment, Determinism & LAPE Pre-Warm ---"
   "$PYTHON_BIN" -m src.env_check "${AD_ARGS[@]}"
 fi
