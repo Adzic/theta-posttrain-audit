@@ -66,6 +66,10 @@ def test_cohort_configs_and_matched_beta_grid() -> None:
 
 
 def test_hardware_profile_selection() -> None:
+    name_t4, prof_t4 = select_hardware_profile(14.6)
+    assert name_t4 == "T4-16GB"
+    assert prof_t4["dpo_micro_batch_size"] * prof_t4["dpo_grad_accum"] == 16
+
     name_l4, prof_l4 = select_hardware_profile(22.0)
     assert name_l4 == "L4-24GB"
     assert prof_l4["dpo_micro_batch_size"] * prof_l4["dpo_grad_accum"] == 16
@@ -73,6 +77,46 @@ def test_hardware_profile_selection() -> None:
     name_a100, prof_a100 = select_hardware_profile(39.6)
     assert name_a100 == "A100-40GB"
     assert prof_a100["dpo_micro_batch_size"] * prof_a100["dpo_grad_accum"] == 16
+
+
+def test_sequence_logprobs_fp32_chunked_and_grad_equivalence() -> None:
+    torch.manual_seed(42)
+    B, T, V = 3, 7, 29
+    logits_base = torch.randn(B, T, V, dtype=torch.bfloat16)
+    labels = torch.tensor(
+        [
+            [-100, -100, 3, 5, 7, 11, -100],
+            [-100, 1, 2, 4, 8, -100, -100],
+            [-100, -100, -100, -100, -100, -100, -100],
+        ],
+        dtype=torch.long,
+    )
+
+    def _naive(lgt: torch.Tensor, labs: torch.Tensor) -> torch.Tensor:
+        sl = lgt[:, :-1, :].float()
+        lb = labs[:, 1:]
+        mask = lb != -100
+        safe = lb.masked_fill(~mask, 0)
+        lp = torch.nn.functional.log_softmax(sl, dim=-1)
+        per_tok = torch.gather(lp, dim=-1, index=safe.unsqueeze(-1)).squeeze(-1)
+        return (per_tok * mask.to(per_tok.dtype)).sum(dim=-1)
+
+    with torch.no_grad():
+        ref = _naive(logits_base, labels)
+        got = sequence_logprobs_fp32(logits_base, labels, token_chunk_size=3)
+        assert got.dtype == torch.float32
+        assert torch.allclose(got, ref, atol=1e-5, rtol=1e-5)
+        assert float(got[2].item()) == 0.0
+
+    l1 = logits_base.detach().float().requires_grad_(True)
+    l2 = logits_base.detach().float().requires_grad_(True)
+    out1 = _naive(l1, labels)
+    out2 = sequence_logprobs_fp32(l2, labels, token_chunk_size=3)
+    assert torch.allclose(out1, out2, atol=1e-5, rtol=1e-5)
+    out1.sum().backward()
+    out2.sum().backward()
+    assert l1.grad is not None and l2.grad is not None
+    assert torch.allclose(l1.grad, l2.grad, atol=1e-5, rtol=1e-5)
 
 
 def test_step0_dpo_loss_equals_ln2_with_peft_qwen2() -> None:

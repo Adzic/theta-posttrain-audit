@@ -51,6 +51,8 @@ def run_quick_behavior(artifact_dir: Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     cfg = load_cohort_config("qwen")
+    profile = load_active_profile(artifact_dir)["profile"]
+    gen_bs = int(profile.get("gen_batch_size", 16))
     base_model_id = resolve_base_model_id("qwen", artifact_dir)
     eval_df = pd.read_parquet(artifact_dir / "data" / "gen_eval_150.parquet").head(32)
     prompts = eval_df["prompt"].tolist()
@@ -82,8 +84,8 @@ def run_quick_behavior(artifact_dir: Path) -> None:
         tok_lens: list[int] = []
         fmt_scores: list[int] = []
         with torch.no_grad():
-            for start in range(0, len(rendered), 16):
-                enc = tokenizer(rendered[start : start + 16], return_tensors="pt", padding=True).to(device)
+            for start in range(0, len(rendered), gen_bs):
+                enc = tokenizer(rendered[start : start + gen_bs], return_tensors="pt", padding=True).to(device)
                 p_len = int(enc["input_ids"].shape[1])
                 gen = peft_m.generate(
                     **enc,
@@ -149,17 +151,8 @@ def run_theta_snr_and_window_check(artifact_dir: Path) -> None:
     lape_cache = torch.load(profile["lape_cache_path"], map_location="cpu", weights_only=False)
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # Load full 1.5B base state dict once in fp32
-    token = get_hf_token()
-    full_model = AutoModelForCausalLM.from_pretrained(base_model_id, torch_dtype=torch.float32, token=token)
-    w0_full_fp32 = {
-        k: v.detach().float().cpu().clone()
-        for k, v in full_model.state_dict().items()
-        if v.is_floating_point() and v.numel()
-    }
-    del full_model
-    gc.collect()
-    w0_attn_fp32 = select_attention_weight_keys(w0_full_fp32)
+    # Load only attention weights in fp32 for SNR mode loop + Check 3 attn-only encode
+    w0_attn_fp32 = load_base_attn_fp32(base_model_id)
 
     pilot_deltas: dict[str, dict[str, torch.Tensor]] = {}
     for aid in PILOT_ADAPTERS:
@@ -219,13 +212,18 @@ def run_theta_snr_and_window_check(artifact_dir: Path) -> None:
     attn_secs = time.time() - t_attn0
 
     t_full0 = time.time()
+    token = get_hf_token()
+    full_model = AutoModelForCausalLM.from_pretrained(base_model_id, torch_dtype=torch.float32, token=token)
     merged_full_01 = {
-        k: (v.float() + dw_01[k].float()).contiguous() if k in dw_01 else v
-        for k, v in w0_full_fp32.items()
+        k: (v.detach().float().cpu() + dw_01[k].float()).contiguous() if k in dw_01 else v.detach().float().cpu().clone()
+        for k, v in full_model.state_dict().items()
+        if v.is_floating_point() and v.numel()
     }
-    del w0_full_fp32
+    del full_model
     gc.collect()
     z_full_01 = encode_state_dict_pooled(pipeline, merged_full_01, lape_cache, batch_size=window_bs, weights_only_proj=True)
+    del merged_full_01
+    gc.collect()
     full_secs = time.time() - t_full0
 
     attn_vs_full_cos = _cosine(z_attn_01["proj_4x128d"], z_full_01["proj_4x128d"])
@@ -256,7 +254,17 @@ def run_pilot_orchestrator(artifact_dir: Path) -> None:
 
     subprocess.run([py, "-m", "src.data_builder", "--artifact-dir", ad_arg], check=True)
     subprocess.run(
-        [py, "-m", "src.precompute_ref", "--cohort", "qwen", "--artifact-dir", ad_arg],
+        [
+            py,
+            "-m",
+            "src.precompute_ref",
+            "--cohort",
+            "qwen",
+            "--adapter-ids",
+            ",".join(PILOT_ADAPTERS),
+            "--artifact-dir",
+            ad_arg,
+        ],
         check=True,
     )
     subprocess.run(

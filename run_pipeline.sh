@@ -3,6 +3,7 @@ set -euo pipefail
 
 PYTHON_BIN="${PYTHON_BIN:-$(command -v python3 || command -v python)}"
 export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 
 ARTIFACT_DIR="${ARTIFACT_DIR:-}"
 STOP_AFTER_PHASE1=0

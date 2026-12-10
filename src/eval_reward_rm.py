@@ -80,6 +80,7 @@ def score_rewards(artifact_dir: Path) -> None:
         tokenizer.pad_token = tokenizer.eos_token
     rm_model = AutoModelForSequenceClassification.from_pretrained(rm_id, **load_kwargs).eval()
     rm_model.config.pad_token_id = tokenizer.pad_token_id
+    rm_model.config.use_cache = False
     dev = next(rm_model.parameters()).device
 
     base_means: dict[str, float] = {}

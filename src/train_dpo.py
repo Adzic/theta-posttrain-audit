@@ -157,8 +157,14 @@ def train_cohort_adapters(
                 b_r = collate_token_pairs([x[1] for x in mb], tokenizer.pad_token_id, device)
                 rc_t = torch.tensor([x[2] for x in mb], dtype=torch.float32, device=device)
                 rr_t = torch.tensor([x[3] for x in mb], dtype=torch.float32, device=device)
-                pc = sequence_logprobs_fp32(peft_model(input_ids=b_c["input_ids"], attention_mask=b_c["attention_mask"]).logits, b_c["labels"])
-                pr = sequence_logprobs_fp32(peft_model(input_ids=b_r["input_ids"], attention_mask=b_r["attention_mask"]).logits, b_r["labels"])
+                pc = sequence_logprobs_fp32(
+                    peft_model(input_ids=b_c["input_ids"], attention_mask=b_c["attention_mask"], use_cache=False).logits,
+                    b_c["labels"],
+                )
+                pr = sequence_logprobs_fp32(
+                    peft_model(input_ids=b_r["input_ids"], attention_mask=b_r["attention_mask"], use_cache=False).logits,
+                    b_r["labels"],
+                )
                 step0_losses.append(float(dpo_loss(pc, pr, rc_t, rr_t, beta=beta).item()))
         step0_loss = float(np.mean(step0_losses))
         assert abs(step0_loss - math.log(2.0)) < 0.01, (
@@ -183,11 +189,18 @@ def train_cohort_adapters(
                     b_r = collate_token_pairs([x[1] for x in mb], tokenizer.pad_token_id, device)
                     rc_t = torch.tensor([x[2] for x in mb], dtype=torch.float32, device=device)
                     rr_t = torch.tensor([x[3] for x in mb], dtype=torch.float32, device=device)
-                    pc = sequence_logprobs_fp32(peft_model(input_ids=b_c["input_ids"], attention_mask=b_c["attention_mask"]).logits, b_c["labels"])
-                    pr = sequence_logprobs_fp32(peft_model(input_ids=b_r["input_ids"], attention_mask=b_r["attention_mask"]).logits, b_r["labels"])
+                    pc = sequence_logprobs_fp32(
+                        peft_model(input_ids=b_c["input_ids"], attention_mask=b_c["attention_mask"], use_cache=False).logits,
+                        b_c["labels"],
+                    )
+                    pr = sequence_logprobs_fp32(
+                        peft_model(input_ids=b_r["input_ids"], attention_mask=b_r["attention_mask"], use_cache=False).logits,
+                        b_r["labels"],
+                    )
                     loss = dpo_loss(pc, pr, rc_t, rr_t, beta=beta) / float(grad_accum)
                     loss.backward()
                     accum_loss += float(loss.item())
+                    del b_c, b_r, pc, pr, loss
                 torch.nn.utils.clip_grad_norm_(trainable, float(opt_cfg["max_grad_norm"]))
                 opt.step()
                 sched.step()

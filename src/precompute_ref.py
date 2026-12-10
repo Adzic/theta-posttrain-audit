@@ -97,6 +97,8 @@ def precompute_for_cohort(
     print(f"[precompute_ref] {cohort} ({base_model_id}): {len(todo_rows)} new unique pairs (cached={len(existing_keys)}).")
 
     if not todo_rows and probe_out.is_file():
+        if adapter_ids is None:
+            record_manifest(artifact_dir, "precompute_ref", f"{cohort}_union", {"ref_out": str(ref_out)})
         return
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -114,32 +116,67 @@ def precompute_for_cohort(
         chosen_tok = [tokenize_chat_pair(tokenizer, r["prompt"], r["chosen"], max_length=max_seq_len) for r in todo_rows]
         rejected_tok = [tokenize_chat_pair(tokenizer, r["prompt"], r["rejected"], max_length=max_seq_len) for r in todo_rows]
 
-        chosen_logps: list[float] = []
-        rejected_logps: list[float] = []
+        # Longest sequences first: minimizes padding waste and hits peak VRAM immediately
+        order = sorted(
+            range(len(todo_rows)),
+            key=lambda i: max(len(chosen_tok[i][0]), len(rejected_tok[i][0])),
+            reverse=True,
+        )
+        todo_rows = [todo_rows[i] for i in order]
+        chosen_tok = [chosen_tok[i] for i in order]
+        rejected_tok = [rejected_tok[i] for i in order]
+
+        def _flush_checkpoint(keys: list[str], c_logps: list[float], r_logps: list[float]) -> None:
+            nonlocal existing_df
+            if not keys:
+                return
+            new_df = pd.DataFrame(
+                {
+                    "cache_key": keys,
+                    "ref_chosen_logp": c_logps,
+                    "ref_rejected_logp": r_logps,
+                }
+            )
+            combined = pd.concat([existing_df, new_df], ignore_index=True) if len(existing_df) else new_df
+            combined = combined.drop_duplicates(subset=["cache_key"], keep="last").reset_index(drop=True)
+            tmp_out = ref_out.with_suffix(".parquet.tmp")
+            combined.to_parquet(tmp_out, index=False)
+            os.replace(tmp_out, ref_out)
+            existing_df = combined
+
+        flush_every = 2000
+        buf_keys: list[str] = []
+        buf_chosen: list[float] = []
+        buf_rejected: list[float] = []
+
         with torch.no_grad():
             for start in range(0, len(todo_rows), bs):
-                b_c = collate_token_pairs(chosen_tok[start : start + bs], tokenizer.pad_token_id, device)
-                b_r = collate_token_pairs(rejected_tok[start : start + bs], tokenizer.pad_token_id, device)
-                out_c = model(input_ids=b_c["input_ids"], attention_mask=b_c["attention_mask"])
-                out_r = model(input_ids=b_r["input_ids"], attention_mask=b_r["attention_mask"])
+                end = min(start + bs, len(todo_rows))
+                b_c = collate_token_pairs(chosen_tok[start:end], tokenizer.pad_token_id, device)
+                out_c = model(input_ids=b_c["input_ids"], attention_mask=b_c["attention_mask"], use_cache=False)
                 lp_c = sequence_logprobs_fp32(out_c.logits, b_c["labels"]).cpu().tolist()
-                lp_r = sequence_logprobs_fp32(out_r.logits, b_r["labels"]).cpu().tolist()
-                chosen_logps.extend(lp_c)
-                rejected_logps.extend(lp_r)
-                if (start // bs + 1) % 100 == 0:
-                    print(f"  [{cohort}] ref logprobs {min(start+bs, len(todo_rows))}/{len(todo_rows)} ({time.time()-t0:.1f}s)")
+                del out_c, b_c
 
-        new_df = pd.DataFrame(
-            {
-                "cache_key": [r["cache_key"] for r in todo_rows],
-                "ref_chosen_logp": chosen_logps,
-                "ref_rejected_logp": rejected_logps,
-            }
-        )
-        combined = pd.concat([existing_df, new_df], ignore_index=True) if len(existing_df) else new_df
-        combined = combined.drop_duplicates(subset=["cache_key"], keep="last").reset_index(drop=True)
-        combined.to_parquet(ref_out, index=False)
-        print(f"[precompute_ref] Saved {len(combined)} cached pairs to {ref_out} ({time.time()-t0:.1f}s)")
+                b_r = collate_token_pairs(rejected_tok[start:end], tokenizer.pad_token_id, device)
+                out_r = model(input_ids=b_r["input_ids"], attention_mask=b_r["attention_mask"], use_cache=False)
+                lp_r = sequence_logprobs_fp32(out_r.logits, b_r["labels"]).cpu().tolist()
+                del out_r, b_r
+
+                buf_keys.extend(r["cache_key"] for r in todo_rows[start:end])
+                buf_chosen.extend(lp_c)
+                buf_rejected.extend(lp_r)
+
+                if len(buf_keys) >= flush_every:
+                    _flush_checkpoint(buf_keys, buf_chosen, buf_rejected)
+                    buf_keys.clear()
+                    buf_chosen.clear()
+                    buf_rejected.clear()
+
+                if (start // bs + 1) % 100 == 0:
+                    print(f"  [{cohort}] ref logprobs {end}/{len(todo_rows)} ({time.time()-t0:.1f}s)")
+
+        _flush_checkpoint(buf_keys, buf_chosen, buf_rejected)
+        print(f"[precompute_ref] Saved {len(existing_df)} cached pairs to {ref_out} ({time.time()-t0:.1f}s)")
 
     # Generate fixed 128-token greedy continuations for probe_kl_128
     if not probe_out.is_file():

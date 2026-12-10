@@ -31,8 +31,8 @@ LAPE_PRODUCER_ID = "Qwen/Qwen3-Embedding-8B"
 
 def select_hardware_profile(vram_gb: float) -> tuple[str, dict[str, Any]]:
     profiles = load_yaml(CONFIG_DIR / "hardware_profiles.yaml")["profiles"]
-    for name in ("L4-24GB", "A100-40GB"):
-        if vram_gb < float(profiles[name]["max_vram_gb_exclusive"]):
+    for name in ("T4-16GB", "L4-24GB", "A100-40GB"):
+        if name in profiles and vram_gb < float(profiles[name]["max_vram_gb_exclusive"]):
             return name, profiles[name]
     return "A100-40GB", profiles["A100-40GB"]
 

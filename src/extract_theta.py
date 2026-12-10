@@ -107,7 +107,7 @@ def configure_theta_precision(pipeline: Any, mode: str, device: str) -> None:
         and getattr(pipeline.model.autoencoder, "decoder", None) is not None
     ):
         ae = pipeline.model.autoencoder
-        ae.decoder.to(device="cpu", dtype=target_dtype)
+        ae.decoder.to(device="cpu", dtype=torch.bfloat16)
         for name, child in ae.named_children():
             if name != "decoder":
                 child.to(device=device, dtype=target_dtype)

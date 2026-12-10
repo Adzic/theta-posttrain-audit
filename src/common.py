@@ -283,17 +283,37 @@ def collate_token_pairs(
 def sequence_logprobs_fp32(
     logits: torch.Tensor,
     labels: torch.Tensor,
+    token_chunk_size: int = 512,
 ) -> torch.Tensor:
     """Compute exact float32 sum of response token log-probabilities per sequence."""
-    shift_logits = logits[:, :-1, :].float()
+    shift_logits = logits[:, :-1, :]
     shift_labels = labels[:, 1:]
     loss_mask = shift_labels != -100
-    safe_labels = shift_labels.masked_fill(~loss_mask, 0)
-    log_probs = F.log_softmax(shift_logits, dim=-1)
-    per_token = torch.gather(
-        log_probs, dim=-1, index=safe_labels.unsqueeze(-1)
-    ).squeeze(-1)
-    return (per_token * loss_mask.to(per_token.dtype)).sum(dim=-1)
+    out = logits.new_zeros((logits.shape[0],), dtype=torch.float32)
+
+    valid_idx = loss_mask.nonzero(as_tuple=False)
+    if valid_idx.numel() == 0:
+        return out + (shift_logits.sum() * 0.0).float()
+
+    batch_idx = valid_idx[:, 0]
+    pos_idx = valid_idx[:, 1]
+
+    if not torch.is_grad_enabled() and valid_idx.shape[0] > token_chunk_size:
+        for start in range(0, valid_idx.shape[0], token_chunk_size):
+            b_sl = batch_idx[start : start + token_chunk_size]
+            p_sl = pos_idx[start : start + token_chunk_size]
+            chunk_lp = -F.cross_entropy(
+                shift_logits[b_sl, p_sl, :].float(),
+                shift_labels[b_sl, p_sl],
+                reduction="none",
+            )
+            out.index_add_(0, b_sl, chunk_lp)
+        return out
+
+    valid_logits = shift_logits[batch_idx, pos_idx, :].float()
+    valid_targets = shift_labels[batch_idx, pos_idx]
+    valid_lp = -F.cross_entropy(valid_logits, valid_targets, reduction="none")
+    return out.index_add(0, batch_idx, valid_lp)
 
 
 def dpo_loss(

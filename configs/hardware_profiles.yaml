@@ -1,4 +1,19 @@
 profiles:
+  T4-16GB:
+    max_vram_gb_exclusive: 18.0
+    dpo_micro_batch_size: 1
+    dpo_grad_accum: 16
+    dpo_effective_batch_size: 16
+    dpo_precision: bf16
+    gradient_checkpointing: true
+    ref_batch_size: 4
+    gen_engine: peft
+    gen_batch_size: 8
+    kl_batch_size: 2
+    rm_precision: bf16
+    rm_batch_size: 2
+    rm_int8_fallback_free_gb: 19.0
+    theta_window_batch_size: 2
   L4-24GB:
     max_vram_gb_exclusive: 30.0
     dpo_micro_batch_size: 2

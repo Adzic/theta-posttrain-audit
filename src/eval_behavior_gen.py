@@ -97,12 +97,14 @@ def _eval_kl_and_probs(
             inp_t = torch.tensor(inp, dtype=torch.long, device=device)
             attn_t = torch.tensor(attn, dtype=torch.long, device=device)
 
-            logits = model(input_ids=inp_t, attention_mask=attn_t).logits
+            logits = model(input_ids=inp_t, attention_mask=attn_t, use_cache=False).logits
             cont_logits = torch.stack(
                 [logits[i, b_plens[i] - 1 : b_plens[i] - 1 + 128, :] for i in range(len(b_seqs))],
                 dim=0,
             ).float()
+            del logits
             log_p = F.log_softmax(cont_logits, dim=-1).reshape(-1, cont_logits.shape[-1])
+            del cont_logits
             p = log_p.exp()
 
             n_pos = p.shape[0]
@@ -110,6 +112,7 @@ def _eval_kl_and_probs(
                 top_vals, top_idx = torch.topk(p, k=64, dim=-1)
                 tail = (1.0 - top_vals.sum(dim=-1, keepdim=True)).clamp_min(0.0)
                 probs_65 = torch.cat([top_vals, tail], dim=-1).to(torch.float16).cpu()
+                del p
                 probs_65_chunks.append(probs_65)
                 top64_idx_chunks.append(top_idx.to(torch.int32).cpu())
             else:
@@ -118,16 +121,19 @@ def _eval_kl_and_probs(
                 gathered = torch.gather(p, dim=-1, index=b_idx)
                 tail = (1.0 - gathered.sum(dim=-1, keepdim=True)).clamp_min(0.0)
                 probs_65 = torch.cat([gathered, tail], dim=-1).to(torch.float16).cpu()
+                del p
                 probs_65_chunks.append(probs_65)
 
                 # Exact full-vocab forward KL D_KL(pi_0 || pi_theta) via disable_adapter()
                 with model.disable_adapter():
-                    base_logits = model(input_ids=inp_t, attention_mask=attn_t).logits
+                    base_logits = model(input_ids=inp_t, attention_mask=attn_t, use_cache=False).logits
                 base_cont = torch.stack(
                     [base_logits[i, b_plens[i] - 1 : b_plens[i] - 1 + 128, :] for i in range(len(b_seqs))],
                     dim=0,
                 ).float()
+                del base_logits
                 base_log_p = F.log_softmax(base_cont, dim=-1).reshape(-1, base_cont.shape[-1])
+                del base_cont
                 base_p = base_log_p.exp()
                 kl_per_pos = (base_p * (base_log_p - log_p)).sum(dim=-1)
                 kl_vals.extend(kl_per_pos.cpu().tolist())
