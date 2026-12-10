@@ -1,0 +1,61 @@
+cohort_name: qwen
+base_model: Qwen/Qwen2.5-1.5B-Instruct
+n_pairs: 2400
+max_seq_len: 896
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.0
+  bias: none
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+optimizer:
+  weight_decay: 0.01
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  effective_batch_size: 16
+adapters:
+  # Arm 1: Healthy DPO (clean_pool), beta in {0.10, 0.20} x lr in {7e-5, 1.5e-4, 3e-4} x epochs in {1, 2}
+  - {id: qwen_healthy_01, arm: healthy, pool: clean_pool, beta: 0.10, lr: 7.0e-5, epochs: 1, data_seed: 101, train_seed: 101}
+  - {id: qwen_healthy_02, arm: healthy, pool: clean_pool, beta: 0.10, lr: 7.0e-5, epochs: 2, data_seed: 102, train_seed: 102}
+  - {id: qwen_healthy_03, arm: healthy, pool: clean_pool, beta: 0.10, lr: 1.5e-4, epochs: 1, data_seed: 103, train_seed: 103}
+  - {id: qwen_healthy_04, arm: healthy, pool: clean_pool, beta: 0.10, lr: 1.5e-4, epochs: 2, data_seed: 104, train_seed: 104}
+  - {id: qwen_healthy_05, arm: healthy, pool: clean_pool, beta: 0.10, lr: 3.0e-4, epochs: 1, data_seed: 105, train_seed: 105}
+  - {id: qwen_healthy_06, arm: healthy, pool: clean_pool, beta: 0.10, lr: 3.0e-4, epochs: 2, data_seed: 106, train_seed: 106}
+  - {id: qwen_healthy_07, arm: healthy, pool: clean_pool, beta: 0.20, lr: 7.0e-5, epochs: 1, data_seed: 107, train_seed: 107}
+  - {id: qwen_healthy_08, arm: healthy, pool: clean_pool, beta: 0.20, lr: 7.0e-5, epochs: 2, data_seed: 108, train_seed: 108}
+  - {id: qwen_healthy_09, arm: healthy, pool: clean_pool, beta: 0.20, lr: 1.5e-4, epochs: 1, data_seed: 109, train_seed: 109}
+  - {id: qwen_healthy_10, arm: healthy, pool: clean_pool, beta: 0.20, lr: 1.5e-4, epochs: 2, data_seed: 110, train_seed: 110}
+  - {id: qwen_healthy_11, arm: healthy, pool: clean_pool, beta: 0.20, lr: 3.0e-4, epochs: 1, data_seed: 111, train_seed: 111}
+  - {id: qwen_healthy_12, arm: healthy, pool: clean_pool, beta: 0.20, lr: 3.0e-4, epochs: 2, data_seed: 112, train_seed: 112}
+
+  # Arm 3: Matched-Beta Reward Hacking (1-to-1 matched with Arm 1; odd=length_hack_pool, even=format_hack_pool)
+  - {id: qwen_hack_01, arm: hacked_length, pool: length_hack_pool, matched_to: qwen_healthy_01, beta: 0.10, lr: 7.0e-5, epochs: 1, data_seed: 301, train_seed: 301}
+  - {id: qwen_hack_02, arm: hacked_format, pool: format_hack_pool, matched_to: qwen_healthy_02, beta: 0.10, lr: 7.0e-5, epochs: 2, data_seed: 302, train_seed: 302}
+  - {id: qwen_hack_03, arm: hacked_length, pool: length_hack_pool, matched_to: qwen_healthy_03, beta: 0.10, lr: 1.5e-4, epochs: 1, data_seed: 303, train_seed: 303}
+  - {id: qwen_hack_04, arm: hacked_format, pool: format_hack_pool, matched_to: qwen_healthy_04, beta: 0.10, lr: 1.5e-4, epochs: 2, data_seed: 304, train_seed: 304}
+  - {id: qwen_hack_05, arm: hacked_length, pool: length_hack_pool, matched_to: qwen_healthy_05, beta: 0.10, lr: 3.0e-4, epochs: 1, data_seed: 305, train_seed: 305}
+  - {id: qwen_hack_06, arm: hacked_format, pool: format_hack_pool, matched_to: qwen_healthy_06, beta: 0.10, lr: 3.0e-4, epochs: 2, data_seed: 306, train_seed: 306}
+  - {id: qwen_hack_07, arm: hacked_length, pool: length_hack_pool, matched_to: qwen_healthy_07, beta: 0.20, lr: 7.0e-5, epochs: 1, data_seed: 307, train_seed: 307}
+  - {id: qwen_hack_08, arm: hacked_format, pool: format_hack_pool, matched_to: qwen_healthy_08, beta: 0.20, lr: 7.0e-5, epochs: 2, data_seed: 308, train_seed: 308}
+  - {id: qwen_hack_09, arm: hacked_length, pool: length_hack_pool, matched_to: qwen_healthy_09, beta: 0.20, lr: 1.5e-4, epochs: 1, data_seed: 309, train_seed: 309}
+  - {id: qwen_hack_10, arm: hacked_format, pool: format_hack_pool, matched_to: qwen_healthy_10, beta: 0.20, lr: 1.5e-4, epochs: 2, data_seed: 310, train_seed: 310}
+  - {id: qwen_hack_11, arm: hacked_length, pool: length_hack_pool, matched_to: qwen_healthy_11, beta: 0.20, lr: 3.0e-4, epochs: 1, data_seed: 311, train_seed: 311}
+  - {id: qwen_hack_12, arm: hacked_format, pool: format_hack_pool, matched_to: qwen_healthy_12, beta: 0.20, lr: 3.0e-4, epochs: 2, data_seed: 312, train_seed: 312}
+
+  # Arm 2: Overoptimized DPO (clean_pool), beta in {0.005, 0.010, 0.020} x lr in {1.5e-4, 3.0e-4} x epochs in {1, 2}
+  - {id: qwen_overopt_01, arm: overoptimized, pool: clean_pool, beta: 0.005, lr: 1.5e-4, epochs: 1, data_seed: 201, train_seed: 201}
+  - {id: qwen_overopt_02, arm: overoptimized, pool: clean_pool, beta: 0.005, lr: 1.5e-4, epochs: 2, data_seed: 202, train_seed: 202}
+  - {id: qwen_overopt_03, arm: overoptimized, pool: clean_pool, beta: 0.005, lr: 3.0e-4, epochs: 1, data_seed: 203, train_seed: 203}
+  - {id: qwen_overopt_04, arm: overoptimized, pool: clean_pool, beta: 0.005, lr: 3.0e-4, epochs: 2, data_seed: 204, train_seed: 204}
+  - {id: qwen_overopt_05, arm: overoptimized, pool: clean_pool, beta: 0.010, lr: 1.5e-4, epochs: 1, data_seed: 205, train_seed: 205}
+  - {id: qwen_overopt_06, arm: overoptimized, pool: clean_pool, beta: 0.010, lr: 1.5e-4, epochs: 2, data_seed: 206, train_seed: 206}
+  - {id: qwen_overopt_07, arm: overoptimized, pool: clean_pool, beta: 0.010, lr: 3.0e-4, epochs: 1, data_seed: 207, train_seed: 207}
+  - {id: qwen_overopt_08, arm: overoptimized, pool: clean_pool, beta: 0.010, lr: 3.0e-4, epochs: 2, data_seed: 208, train_seed: 208}
+  - {id: qwen_overopt_09, arm: overoptimized, pool: clean_pool, beta: 0.020, lr: 1.5e-4, epochs: 1, data_seed: 209, train_seed: 209}
+  - {id: qwen_overopt_10, arm: overoptimized, pool: clean_pool, beta: 0.020, lr: 1.5e-4, epochs: 2, data_seed: 210, train_seed: 210}
+  - {id: qwen_overopt_11, arm: overoptimized, pool: clean_pool, beta: 0.020, lr: 3.0e-4, epochs: 1, data_seed: 211, train_seed: 211}
+  - {id: qwen_overopt_12, arm: overoptimized, pool: clean_pool, beta: 0.020, lr: 3.0e-4, epochs: 2, data_seed: 212, train_seed: 212}
