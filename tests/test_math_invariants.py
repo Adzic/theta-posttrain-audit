@@ -163,6 +163,23 @@ def test_step0_dpo_loss_equals_ln2_with_peft_qwen2() -> None:
 
     assert abs(loss - math.log(2.0)) < 1e-5
 
+    unloaded = peft_m.unload()
+    for attr in ("peft_config", "_hf_peft_config_loaded"):
+        if attr in unloaded.__dict__:
+            delattr(unloaded, attr)
+    peft_m2 = get_peft_model(
+        unloaded,
+        LoraConfig(
+            r=16,
+            lora_alpha=32,
+            lora_dropout=0.0,
+            bias="none",
+            target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
+            task_type="CAUSAL_LM",
+        ),
+    ).eval()
+    assert peft_m2 is not None
+
 
 def test_glr_qr_svd_canonicalization_invariance() -> None:
     torch.manual_seed(7)

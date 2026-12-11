@@ -234,7 +234,7 @@ def train_cohort_adapters(
         # Cleanly detach PEFT wrapper without touching base_model weights
         base_model = peft_model.unload()
         for attr in ("peft_config", "_hf_peft_config_loaded"):
-            if hasattr(base_model, attr):
+            if attr in base_model.__dict__:
                 delattr(base_model, attr)
         del peft_model, opt, sched
         gc.collect()
